@@ -37,6 +37,9 @@ private object OutIc {
 
 fun buildOutput(ctx: Context): View = OutputScreen(ctx).root
 
+// কোন ট্যাব (ভিডিও/অডিও) খোলা ছিল, পেজ নতুন করে বানালেও মনে রাখে
+private var outAudioTab = false
+
 class OutputScreen(private val ctx: Context) {
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -50,6 +53,8 @@ class OutputScreen(private val ctx: Context) {
     private var loaded = false
 
     private lateinit var countText: TextView
+    private lateinit var tabVideo: TextView
+    private lateinit var tabAudio: TextView
     private lateinit var list: LinearLayout
     private lateinit var emptyText: TextView
 
@@ -105,6 +110,18 @@ class OutputScreen(private val ctx: Context) {
             setPadding(0, d(4), 0, 0)
         }
         head.addView(countText)
+
+        val seg = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = UI.cardBg(ctx, UI.card, 20)
+            setPadding(d(3), d(3), d(3), d(3))
+        }
+        tabVideo = segChip("Videos") { setTab(false) }
+        tabAudio = segChip("Audio") { setTab(true) }
+        seg.addView(tabVideo, lp(0, WRAP, 1f))
+        seg.addView(tabAudio, lp(0, WRAP, 1f))
+        head.addView(seg, lp(MATCH, WRAP).apply { topMargin = d(12) })
+        styleTabs()
         col.addView(head)
 
         val body = FrameLayout(ctx)
@@ -114,7 +131,7 @@ class OutputScreen(private val ctx: Context) {
         }
         body.addView(ScrollView(ctx).apply { addView(list) }, FrameLayout.LayoutParams(MATCH, MATCH))
         emptyText = TextView(ctx).apply {
-            text = "এখনো কোনো আউটপুট ফাইল নেই\nকনভার্ট করা ভিডিও এখানে দেখা যাবে"
+            text = ""
             textSize = 15f
             setTextColor(UI.textSub)
             gravity = Gravity.CENTER
@@ -126,36 +143,71 @@ class OutputScreen(private val ctx: Context) {
         return col
     }
 
-    private fun query(): List<VideoItem> {
+    private fun segChip(label: String, onClick: () -> Unit): TextView = TextView(ctx).apply {
+        text = label
+        textSize = 14f
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        setPadding(0, d(8), 0, d(8))
+        setOnClickListener { onClick() }
+    }
+
+    private fun styleTabs() {
+        val on = UI.gradient(ctx, UI.lightBlue, UI.blue, 17)
+        if (outAudioTab) {
+            tabAudio.background = on
+            tabAudio.setTextColor(Color.WHITE)
+            tabVideo.background = null
+            tabVideo.setTextColor(UI.textSub)
+        } else {
+            tabVideo.background = on
+            tabVideo.setTextColor(Color.WHITE)
+            tabAudio.background = null
+            tabAudio.setTextColor(UI.textSub)
+        }
+    }
+
+    private fun setTab(audio: Boolean) {
+        if (outAudioTab == audio) return
+        outAudioTab = audio
+        styleTabs()
+        files = emptyList()
+        loaded = false
+        render()
+        reload()
+    }
+
+    private fun query(audio: Boolean): List<VideoItem> {
         val out = ArrayList<VideoItem>()
-        val base = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val base = if (audio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val proj = arrayOf(
-            MediaStore.Video.Media._ID,
-            MediaStore.Video.Media.DISPLAY_NAME,
-            MediaStore.Video.Media.DURATION,
-            MediaStore.Video.Media.SIZE,
-            MediaStore.Video.Media.DATE_ADDED
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DURATION,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_ADDED
         )
         try {
             ctx.contentResolver.query(
                 base,
                 proj,
-                MediaStore.Video.Media.RELATIVE_PATH + " LIKE ?",
-                arrayOf("Movies/VideoStudio%"),
-                MediaStore.Video.Media.DATE_ADDED + " DESC"
+                MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
+                arrayOf(if (audio) "Music/VideoStudio%" else "Movies/VideoStudio%"),
+                MediaStore.MediaColumns.DATE_ADDED + " DESC"
             )?.use { c ->
-                val iId = c.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                val iName = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-                val iDur = c.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-                val iSize = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
-                val iDate = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+                val iId = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val iName = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val iDur = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DURATION)
+                val iSize = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                val iDate = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
                 while (c.moveToNext()) {
                     val id = c.getLong(iId)
                     out.add(
                         VideoItem(
                             id,
                             ContentUris.withAppendedId(base, id),
-                            c.getString(iName) ?: "video",
+                            c.getString(iName) ?: (if (audio) "audio" else "video"),
                             c.getLong(iDur),
                             c.getLong(iSize),
                             "Output",
@@ -170,12 +222,15 @@ class OutputScreen(private val ctx: Context) {
     }
 
     private fun reload() {
+        val wantAudio = outAudioTab
         Thread {
-            val f = query()
+            val f = query(wantAudio)
             main.post {
-                files = f
-                loaded = true
-                render()
+                if (wantAudio == outAudioTab) {
+                    files = f
+                    loaded = true
+                    render()
+                }
             }
         }.start()
     }
@@ -184,6 +239,11 @@ class OutputScreen(private val ctx: Context) {
         list.removeAllViews()
         val total = files.sumOf { it.size }
         countText.text = if (files.isEmpty()) "" else "${files.size} ফাইল  •  " + fmtSize(total)
+        emptyText.text = if (outAudioTab) {
+            "এখনো কোনো আউটপুট অডিও নেই\nকনভার্ট করা অডিও এখানে দেখা যাবে"
+        } else {
+            "এখনো কোনো আউটপুট ফাইল নেই\nকনভার্ট করা ভিডিও এখানে দেখা যাবে"
+        }
         emptyText.visibility = if (loaded && files.isEmpty()) View.VISIBLE else View.GONE
         for (f in files) list.addView(makeRow(f), lp(MATCH, WRAP).apply { bottomMargin = d(10) })
     }
@@ -192,7 +252,7 @@ class OutputScreen(private val ctx: Context) {
         try {
             ctx.startActivity(
                 Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(f.uri, "video/*")
+                    .setDataAndType(f.uri, if (outAudioTab) "audio/*" else "video/*")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             )
         } catch (_: Throwable) {
@@ -203,7 +263,7 @@ class OutputScreen(private val ctx: Context) {
     private fun share(f: VideoItem) {
         try {
             val send = Intent(Intent.ACTION_SEND)
-                .setType("video/*")
+                .setType(if (outAudioTab) "audio/*" else "video/*")
                 .putExtra(Intent.EXTRA_STREAM, f.uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             ctx.startActivity(Intent.createChooser(send, "Share"))
@@ -264,14 +324,29 @@ class OutputScreen(private val ctx: Context) {
             setOnClickListener { play(f) }
         }
 
-        val thumbBox = FrameLayout(ctx).apply {
-            background = UI.round(ctx, Color.parseColor("#374151"), 10)
-            clipToOutline = true
+        if (outAudioTab) {
+            val box = FrameLayout(ctx).apply {
+                background = UI.round(
+                    ctx,
+                    if (UI.dark) Color.parseColor("#14233F") else Color.parseColor("#EAF1FF"),
+                    10
+                )
+            }
+            box.addView(
+                lineIcon(ctx, AudioIc.MUSIC, UI.blue, 28),
+                FrameLayout.LayoutParams(d(28), d(28), Gravity.CENTER)
+            )
+            row.addView(box, lp(d(64), d(64)))
+        } else {
+            val thumbBox = FrameLayout(ctx).apply {
+                background = UI.round(ctx, Color.parseColor("#374151"), 10)
+                clipToOutline = true
+            }
+            val thumb = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            thumbBox.addView(thumb, FrameLayout.LayoutParams(MATCH, MATCH))
+            row.addView(thumbBox, lp(d(96), d(64)))
+            Thumbs.load(ctx, f) { bmp -> if (bmp != null) thumb.setImageBitmap(bmp) }
         }
-        val thumb = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        thumbBox.addView(thumb, FrameLayout.LayoutParams(MATCH, MATCH))
-        row.addView(thumbBox, lp(d(96), d(64)))
-        Thumbs.load(ctx, f) { bmp -> if (bmp != null) thumb.setImageBitmap(bmp) }
 
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
