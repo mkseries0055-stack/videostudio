@@ -1,6 +1,7 @@
 package com.example.videostudio
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -14,6 +15,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -22,7 +24,9 @@ class AudioSettingsScreen(
     private val ctx: Context,
     private val items: List<VideoItem>,
     private val onBack: () -> Unit,
-    private val onDone: (AudioSettings, ConvertSettings, Boolean) -> Unit
+    private val onDone: (AudioSettings, ConvertSettings, Boolean) -> Unit,
+    private val title: String = "Video To Audio",
+    private val fromAudio: Boolean = false
 ) {
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -33,21 +37,29 @@ class AudioSettingsScreen(
     private val a = AudioSettings()
     private val names = ConvertSettings()
     private var tracks: List<TrackInfo> = emptyList()
-    private var probed = !single
+    private var probed = !single || fromAudio
 
     private lateinit var vFormat: TextView
     private lateinit var vTrack: TextView
     private lateinit var vBitrate: TextView
     private lateinit var vSample: TextView
     private lateinit var vChannels: TextView
+    private lateinit var vVolume: TextView
+    private lateinit var vMeta: TextView
+    private lateinit var compressSwitch: Switch
     private lateinit var rowBitrate: View
+    private lateinit var rowCompress: View
     private lateinit var note: TextView
+    private var updating = false
+    private var fileTags: Map<String, String> = emptyMap()
 
     val root: View = build()
 
     init {
+        names.prefix = if (fromAudio) "audio_converter_" else "video_converter_"
         refresh()
-        if (single) probeTracks()
+        if (single && !fromAudio) probeTracks()
+        if (single) loadTags()
     }
 
     private fun lp(w: Int, h: Int, wt: Float = 0f) = LinearLayout.LayoutParams(w, h, wt)
@@ -110,7 +122,7 @@ class AudioSettingsScreen(
         }
         top.addView(iconBtn(LineIcons.BACK) { onBack() })
         top.addView(TextView(ctx).apply {
-            text = "Video To Audio"
+            text = title
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI.textMain)
@@ -129,7 +141,8 @@ class AudioSettingsScreen(
         val infoText = if (single) {
             items[0].name + "\n" + fmtSize(items[0].size)
         } else {
-            "${items.size} টি ভিডিও বাছা হয়েছে\nমোট " + fmtSize(total)
+            (if (fromAudio) "${items.size} টি অডিও ফাইল বাছা হয়েছে" else "${items.size} টি ভিডিও বাছা হয়েছে") +
+                "\nমোট " + fmtSize(total)
         }
         val info = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -152,20 +165,56 @@ class AudioSettingsScreen(
 
         val (rTrack, vt) = optionRow(LineIcons.PROFILE, "Audio track") { pickTrack() }
         vTrack = vt
-        addTo(col, rTrack)
+        if (!fromAudio) addTo(col, rTrack)
 
         val (rBr, vb) = optionRow(LineIcons.ADVANCED, "Bitrate") { pickBitrate() }
         vBitrate = vb
         rowBitrate = rBr
         addTo(col, rBr)
 
-        val (rSr, vs) = optionRow(LineIcons.COMPRESS, "Sample rate") { pickSample() }
+        val (rCh, vc) = optionRow(LineIcons.LIST, "Audio Channel") { pickChannels() }
+        vChannels = vc
+        addTo(col, rCh)
+
+        val (rSr, vs) = optionRow(LineIcons.COMPRESS, "Sample Rate") { pickSample() }
         vSample = vs
         addTo(col, rSr)
 
-        val (rCh, vc) = optionRow(LineIcons.LIST, "Channels") { pickChannels() }
-        vChannels = vc
-        addTo(col, rCh)
+        val (rVol, vv) = optionRow(AudioIc.VOLUME, "Volume") { pickVolume() }
+        vVolume = vv
+        addTo(col, rVol)
+
+        val cRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UI.cardBg(ctx, UI.card, 14)
+            setPadding(d(16), d(12), d(16), d(12))
+        }
+        rowCompress = cRow
+        cRow.addView(lineIcon(ctx, LineIcons.BOLT, UI.textSub, 22))
+        cRow.addView(TextView(ctx).apply {
+            text = "Compress"
+            textSize = 15f
+            setTextColor(UI.textMain)
+            setPadding(d(14), 0, d(10), 0)
+        }, lp(0, WRAP, 1f))
+        compressSwitch = Switch(ctx).apply {
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            trackTintList = ColorStateList(states, intArrayOf(UI.blue, Color.parseColor("#9CA3AF")))
+            thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.WHITE))
+            setOnCheckedChangeListener { _, c ->
+                if (!updating) {
+                    a.compress = c
+                    refresh()
+                }
+            }
+        }
+        cRow.addView(compressSwitch)
+        addTo(col, cRow)
+
+        val (rMeta, vm) = optionRow(AudioIc.PENCIL, "Edit Metadata") { pickMeta() }
+        vMeta = vm
+        addTo(col, rMeta)
 
         note = TextView(ctx).apply {
             textSize = 12f
@@ -213,14 +262,55 @@ class AudioSettingsScreen(
             tracks.isEmpty() -> "NONE"
             else -> tracks.getOrNull(a.track)?.short ?: "AUDIO 1"
         }
-        vBitrate.text = if (lossless) "—" else a.bitrate
+        vBitrate.text = when {
+            lossless -> "—"
+            a.bitrate == "AUTO" && a.compress -> "AUTO • SMALL"
+            else -> a.bitrate
+        }
         rowBitrate.alpha = if (lossless) 0.5f else 1f
         vSample.text = a.sampleRate
         vChannels.text = a.channels
+        vVolume.text = a.volume.toString() + "%"
+        vMeta.text = if (a.meta.isEmpty()) "—" else a.meta.size.toString() + " edited"
+        updating = true
+        compressSwitch.isChecked = a.compress
+        updating = false
+        rowCompress.alpha = if (lossless) 0.5f else 1f
         note.text = if (lossless) {
             "ℹ️ ${a.format} লসলেস ফরম্যাট, ফাইল বড় হবে আর বিটরেট লাগে না।"
         } else {
-            "ℹ️ MP3 এখনো বানানো যায় না (এই লাইব্রেরিতে এনকোডার নেই)। M4A প্রায় সব ডিভাইসে চলে।"
+            "ℹ️ MP3 এখনো বানানো যায় না (এই লাইব্রেরিতে এনকোডার নেই)। M4A প্রায় সব ডিভাইসে চলে।" +
+                (if (a.compress) "\nℹ️ Compress: AUTO বিটরেট কমিয়ে ছোট ফাইল বানানো হবে।" else "")
+        }
+    }
+
+    // গানের নিজের ট্যাগ পড়ে রাখা, Edit Metadata খুললে আগে থেকে দেখানোর জন্য
+    private fun loadTags() {
+        Thread {
+            val t = AudioCheck.readTags(ctx, items[0].uri)
+            main.post { fileTags = t }
+        }.start()
+    }
+
+    private fun pickVolume() {
+        Sheets4.volume(ctx, a.volume) { v ->
+            a.volume = v
+            refresh()
+        }
+    }
+
+    private fun pickMeta() {
+        val shown = LinkedHashMap<String, String>()
+        shown.putAll(fileTags)
+        shown.putAll(a.meta)
+        Sheets4.metadata(ctx, shown) { vals ->
+            // শুধু যা বদলানো হয়েছে সেটুকুই ফাইলে বসবে (ফাঁকা করলে ট্যাগ মুছে যাবে)
+            a.meta.clear()
+            for ((k, v) in vals) {
+                val orig = fileTags[k] ?: ""
+                if (v != orig) a.meta[k] = v
+            }
+            refresh()
         }
     }
 
@@ -294,12 +384,15 @@ class AudioSettingsScreen(
 
     private fun showHelp() {
         AlertDialog.Builder(ctx)
-            .setTitle("Video To Audio")
+            .setTitle(title)
             .setMessage(
                 "• Format: কোন ধরনের অডিও ফাইল হবে\n" +
-                "• Audio track: ভিডিওর কোন অডিও রাখবেন\n" +
+                (if (fromAudio) "" else "• Audio track: ভিডিওর কোন অডিও রাখবেন\n") +
                 "• Bitrate: বেশি হলে কোয়ালিটি ও সাইজ দুটোই বাড়ে\n" +
-                "• Sample rate ও Channels: না বদলালে মূল অনুযায়ী থাকবে\n" +
+                "• Audio Channel ও Sample Rate: না বদলালে মূল অনুযায়ী থাকবে\n" +
+                "• Volume: আওয়াজ কমানো বা বাড়ানো (১০০% মানে অপরিবর্তিত)\n" +
+                "• Compress: ছোট ফাইলের জন্য বিটরেট কমায় (লসলেস ফরম্যাটে কাজ করে না)\n" +
+                "• Edit Metadata: নাম, শিল্পী, অ্যালবাম ইত্যাদি বদলানো\n" +
                 "• CONVERT চেপে নাম দিয়ে শুরু করুন বা কিউতে রাখুন"
             )
             .setPositiveButton("OK", null)
