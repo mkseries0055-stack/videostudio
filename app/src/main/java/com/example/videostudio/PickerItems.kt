@@ -107,7 +107,8 @@ fun bindHolder(
     item: VideoItem,
     selected: Boolean,
     invalid: Boolean,
-    grid: Boolean
+    grid: Boolean,
+    audio: Boolean = false
 ) {
     val d = { v: Int -> UI.dp(ctx, v) }
     val dur = if (item.durationMs > 0) fmtDuration(item.durationMs) else "--:--"
@@ -119,8 +120,16 @@ fun bindHolder(
 
     h.thumb.tag = item.id
     h.thumb.setImageBitmap(null)
-    Thumbs.load(ctx, item) { bmp ->
-        if (bmp != null && h.thumb.tag == item.id) h.thumb.setImageBitmap(bmp)
+    if (audio) {
+        // অডিওর থাম্বনেইল নেই: গাঢ় বক্সে গোল ফ্রেমে গানের নোট
+        val pad = d(if (grid) 28 else 14)
+        h.thumb.setPadding(pad, pad, pad, pad)
+        h.thumb.background = UI.round(ctx, Color.parseColor("#26292E"), 10)
+        h.thumb.setImageDrawable(PathIcon(AudioIc.NOTE_CIRCLE, Color.parseColor("#F3F4F6"), 1.5f))
+    } else {
+        Thumbs.load(ctx, item) { bmp ->
+            if (bmp != null && h.thumb.tag == item.id) h.thumb.setImageBitmap(bmp)
+        }
     }
 
     if (!grid) {
@@ -167,7 +176,8 @@ class VideoAdapter(
     private val grid: Boolean,
     private val cell: Int,
     private val isSelected: (Long) -> Boolean,
-    private val isInvalid: (Long) -> Boolean
+    private val isInvalid: (Long) -> Boolean,
+    private val audio: Boolean = false
 ) : BaseAdapter() {
     override fun getCount(): Int = items.size
     override fun getItem(position: Int): Any = items[position]
@@ -176,14 +186,15 @@ class VideoAdapter(
         val h = (convertView?.tag as? ItemHolder)
             ?: createHolder(ctx, grid, cell).also { it.root.tag = it }
         val item = items[position]
-        bindHolder(ctx, h, item, isSelected(item.id), isInvalid(item.id), grid)
+        bindHolder(ctx, h, item, isSelected(item.id), isInvalid(item.id), grid, audio)
         return h.root
     }
 }
 
 class FolderAdapter(
     private val ctx: Context,
-    private val items: List<Pair<String, Int>>
+    private val items: List<Pair<String, Int>>,
+    private val unit: String = "videos"
 ) : BaseAdapter() {
     override fun getCount(): Int = items.size
     override fun getItem(position: Int): Any = items[position]
@@ -214,7 +225,7 @@ class FolderAdapter(
             ellipsize = TextUtils.TruncateAt.END
         })
         col.addView(TextView(ctx).apply {
-            text = "${items[position].second} videos"
+            text = "${items[position].second} $unit"
             textSize = 12f
             setTextColor(UI.textSub)
         })
