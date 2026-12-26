@@ -32,7 +32,8 @@ class PickerScreen(
     private val ctx: Context,
     private val onBack: () -> Unit,
     private val onNext: (List<VideoItem>) -> Unit,
-    private val onBrowse: () -> Unit
+    private val onBrowse: () -> Unit,
+    private val audio: Boolean = false
 ) {
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -72,7 +73,7 @@ class PickerScreen(
     init {
         refresh()
         Thread {
-            val v = loadVideos(ctx)
+            val v = if (audio) loadAudios(ctx) else loadVideos(ctx)
             main.post {
                 all = v
                 loading = false
@@ -282,7 +283,7 @@ class PickerScreen(
         return false
     }
 
-    // NEXT চাপলে: Files থেকে বাছা ফাইল আসলেই ভিডিও কি না যাচাই
+    // NEXT চাপলে: Files থেকে বাছা ফাইল আসলেই ভিডিও (বা অডিও) কি না যাচাই
     private fun checkAndNext() {
         val byId = all.associateBy { it.id }
         val items = selected.mapNotNull { byId[it] }
@@ -297,7 +298,8 @@ class PickerScreen(
         Thread {
             val bad = HashSet<Long>()
             for (item in toCheck) {
-                if (!VideoCheck.isVideo(ctx, item.uri)) bad.add(item.id)
+                val ok = if (audio) AudioCheck.hasAudio(ctx, item.uri) else VideoCheck.isVideo(ctx, item.uri)
+                if (!ok) bad.add(item.id)
             }
             main.post {
                 try { wait.dismiss() } catch (_: Throwable) {}
@@ -339,8 +341,13 @@ class PickerScreen(
         AlertDialog.Builder(ctx)
             .setTitle("Invalid file")
             .setMessage(
-                if (multi) "বাছা ফাইলগুলোর কোনোটিই ভিডিও ফাইল নয়।"
-                else "এই ফাইলটি ভিডিও ফাইল নয়।"
+                if (audio) {
+                    if (multi) "বাছা ফাইলগুলোর কোনোটিতেই অডিও পাওয়া যায়নি।"
+                    else "এই ফাইলে কোনো অডিও পাওয়া যায়নি।"
+                } else {
+                    if (multi) "বাছা ফাইলগুলোর কোনোটিই ভিডিও ফাইল নয়।"
+                    else "এই ফাইলটি ভিডিও ফাইল নয়।"
+                }
             )
             .setPositiveButton("Close", null)
             .show()
@@ -486,7 +493,7 @@ class PickerScreen(
         folderList.visibility = View.GONE
         shown = visibleVideos()
         if (shown.isEmpty()) {
-            msg.text = if (all.isEmpty()) "কোনো ভিডিও পাওয়া যায়নি" else "কিছু পাওয়া যায়নি"
+            msg.text = if (all.isEmpty()) (if (audio) "কোনো অডিও পাওয়া যায়নি" else "কোনো ভিডিও পাওয়া যায়নি") else "কিছু পাওয়া যায়নি"
             msg.visibility = View.VISIBLE
             videoGrid.visibility = View.GONE
             return
@@ -498,7 +505,8 @@ class PickerScreen(
         videoGrid.adapter = VideoAdapter(
             ctx, shown, grid, cell,
             { id -> selected.contains(id) },
-            { id -> invalid.contains(id) }
+            { id -> invalid.contains(id) },
+            audio
         )
     }
 
@@ -511,13 +519,13 @@ class PickerScreen(
             .sortedBy { it.first.lowercase() }
         folderNames = groups.map { it.first }
         if (groups.isEmpty()) {
-            msg.text = if (all.isEmpty()) "কোনো ভিডিও পাওয়া যায়নি" else "কিছু পাওয়া যায়নি"
+            msg.text = if (all.isEmpty()) (if (audio) "কোনো অডিও পাওয়া যায়নি" else "কোনো ভিডিও পাওয়া যায়নি") else "কিছু পাওয়া যায়নি"
             msg.visibility = View.VISIBLE
             folderList.visibility = View.GONE
             return
         }
         msg.visibility = View.GONE
         folderList.visibility = View.VISIBLE
-        folderList.adapter = FolderAdapter(ctx, groups)
+        folderList.adapter = FolderAdapter(ctx, groups, if (audio) "audios" else "videos")
     }
 }
