@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
     private var cutter: CutterScreen? = null
     private var progress: ProgressScreen? = null
     private var audioMode = false
+    private var audioConv = false
     private var cutMode = false
     private val convertSettings = ConvertSettings()
     private var selectedVideos: List<VideoItem> = emptyList()
@@ -74,7 +75,7 @@ class MainActivity : AppCompatActivity() {
     private val permLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) openPicker()
-            else Toast.makeText(this, "ভিডিও দেখাতে অনুমতি দরকার", Toast.LENGTH_SHORT).show()
+            else Toast.makeText(this, "ফাইল দেখাতে অনুমতি দরকার", Toast.LENGTH_SHORT).show()
         }
 
     private val notifLauncher =
@@ -96,6 +97,10 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO
         else Manifest.permission.READ_EXTERNAL_STORAGE
 
+    private fun audioPermission(): String =
+        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+
     private fun askNotifPermission() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -107,10 +112,23 @@ class MainActivity : AppCompatActivity() {
     private fun startPicker(audio: Boolean, cut: Boolean = false) {
         audioMode = audio
         cutMode = cut
+        audioConv = false
         if (checkSelfPermission(videoPermission()) == PackageManager.PERMISSION_GRANTED) {
             openPicker()
         } else {
             permLauncher.launch(videoPermission())
+        }
+    }
+
+    // Audio Converter: অডিও ফাইল বেছে সরাসরি অডিও সেটিংসে
+    private fun startAudioConverter() {
+        audioMode = true
+        cutMode = false
+        audioConv = true
+        if (checkSelfPermission(audioPermission()) == PackageManager.PERMISSION_GRANTED) {
+            openPicker()
+        } else {
+            permLauncher.launch(audioPermission())
         }
     }
 
@@ -126,12 +144,13 @@ class MainActivity : AppCompatActivity() {
                         openCutter(list[0])
                     }
                 } else if (audioMode) {
-                    openAudioSettings(list)
+                    openAudioSettings(list, audioConv)
                 } else {
                     openSettings(list)
                 }
             },
-            onBrowse = { browseLauncher.launch(arrayOf("*/*")) }
+            onBrowse = { browseLauncher.launch(arrayOf("*/*")) },
+            audio = audioConv
         )
         picker = p
         setContentView(p.root)
@@ -169,13 +188,15 @@ class MainActivity : AppCompatActivity() {
         setContentView(sc.root)
     }
 
-    private fun openAudioSettings(list: List<VideoItem>) {
+    private fun openAudioSettings(list: List<VideoItem>, fromAudio: Boolean = false) {
         selectedVideos = list
         val sc = AudioSettingsScreen(
             this,
             list,
             onBack = { showPicker() },
-            onDone = { a, names, startNow -> onAudioConvertRequested(list, a, names, startNow) }
+            onDone = { a, names, startNow -> onAudioConvertRequested(list, a, names, startNow) },
+            title = if (fromAudio) "Audio Converter" else "Video To Audio",
+            fromAudio = fromAudio
         )
         audioScreen = sc
         setContentView(sc.root)
@@ -281,7 +302,10 @@ class MainActivity : AppCompatActivity() {
             a.sampleRate,
             a.channels,
             if (single) a.track else 0,
-            names.keepMetadata
+            names.keepMetadata,
+            a.volume,
+            a.compress,
+            LinkedHashMap(a.meta)
         )
         askNotifPermission()
         QueueManager.add(this, list, specs, audioSpec)
@@ -382,6 +406,7 @@ class MainActivity : AppCompatActivity() {
                 "Convert or Compress" -> startPicker(false)
                 "Video To Audio" -> startPicker(true)
                 "Video Cutter" -> startPicker(false, true)
+                "Audio Converter" -> startAudioConverter()
                 else -> Toast.makeText(this, "$name — শীঘ্রই আসছে", Toast.LENGTH_SHORT).show()
             }
         }
