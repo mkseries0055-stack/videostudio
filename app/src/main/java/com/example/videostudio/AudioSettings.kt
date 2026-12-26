@@ -6,7 +6,10 @@ data class AudioSpec(
     val sampleRate: String,
     val channels: String,
     val trackIndex: Int,
-    val keepMetadata: Boolean
+    val keepMetadata: Boolean,
+    val volume: Int = 100,
+    val compress: Boolean = false,
+    val meta: Map<String, String> = emptyMap()
 )
 
 class AudioSettings {
@@ -15,6 +18,9 @@ class AudioSettings {
     var sampleRate = "ORIGINAL"
     var channels = "ORIGINAL"
     var track = 0
+    var volume = 100
+    var compress = false
+    val meta = LinkedHashMap<String, String>()
 }
 
 object AudioOptions {
@@ -88,6 +94,19 @@ object AudioPlanner {
         else -> "128k"
     }
 
+    // Compress চালু থাকলে AUTO বিটরেটের বদলে কম বিটরেট
+    private fun compressBitrate(f: String): String = when (f) {
+        "OPUS" -> "48k"
+        "AC3", "EAC3" -> "128k"
+        "MP2" -> "96k"
+        else -> "64k"
+    }
+
+    private fun bitrateOf(a: AudioSpec): String =
+        if (a.bitrate != "AUTO") a.bitrate.lowercase()
+        else if (a.compress) compressBitrate(a.format)
+        else defaultBitrate(a.format)
+
     // কিছু কোডেক সব স্যাম্পল রেট সাপোর্ট করে না, তাই কাছাকাছি সাপোর্টেড মাপ বসানো
     private fun fixRate(format: String, rate: String): String {
         if (rate == "ORIGINAL") return rate
@@ -103,7 +122,7 @@ object AudioPlanner {
         val parts = ArrayList<String>()
         parts.add(a.format)
         if (!AudioOptions.lossless(a.format)) {
-            parts.add(if (a.bitrate == "AUTO") defaultBitrate(a.format).uppercase() else a.bitrate)
+            parts.add(bitrateOf(a).uppercase())
         }
         if (a.sampleRate != "ORIGINAL") {
             val khz = (fixRate(a.format, a.sampleRate).toIntOrNull() ?: 0) / 1000.0
@@ -113,6 +132,7 @@ object AudioPlanner {
             "MONO" -> parts.add("Mono")
             "STEREO" -> parts.add("Stereo")
         }
+        if (a.volume != 100) parts.add("Vol " + a.volume + "%")
         return parts.joinToString("  •  ")
     }
 
@@ -129,7 +149,7 @@ object AudioPlanner {
             args.add("-1")
         }
 
-        val br = (if (a.bitrate == "AUTO") defaultBitrate(a.format) else a.bitrate).lowercase()
+        val br = bitrateOf(a)
         when (a.format) {
             "M4A" -> args.addAll(listOf("-c:a", "aac", "-b:a", br))
             "AAC" -> args.addAll(listOf("-c:a", "aac", "-b:a", br))
@@ -155,6 +175,15 @@ object AudioPlanner {
         when (a.channels) {
             "MONO" -> args.addAll(listOf("-ac", "1"))
             "STEREO" -> args.addAll(listOf("-ac", "2"))
+        }
+
+        if (a.volume != 100) {
+            args.add("-af")
+            args.add("volume=" + (a.volume / 100.0))
+        }
+        for ((k, v) in a.meta) {
+            args.add("-metadata")
+            args.add(k + "=" + v)
         }
 
         val muxer = when (a.format) {
