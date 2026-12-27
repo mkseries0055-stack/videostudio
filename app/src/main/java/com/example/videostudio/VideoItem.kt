@@ -75,7 +75,7 @@ fun fmtSize(bytes: Long): String {
 }
 
 object Thumbs {
-    private val cache = LruCache<Long, Bitmap>(100)
+    private val cache = LruCache<String, Bitmap>(100)
     private val pool = Executors.newFixedThreadPool(3)
     private val main = Handler(Looper.getMainLooper())
 
@@ -97,7 +97,8 @@ object Thumbs {
     }
 
     fun load(ctx: Context, item: VideoItem, cb: (Bitmap?) -> Unit) {
-        val cached = cache.get(item.id)
+        val key = item.uri.toString()
+        val cached = cache.get(key)
         if (cached != null) {
             cb(cached)
             return
@@ -110,7 +111,7 @@ object Thumbs {
                 null
             }
             if (bmp == null) bmp = frameThumb(app, item.uri)
-            if (bmp != null) cache.put(item.id, bmp)
+            if (bmp != null) cache.put(key, bmp)
             main.post { cb(bmp) }
         }
     }
